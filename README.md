@@ -12,3 +12,5 @@
 ## Ресурсы:
 - Сайт: https://puremc.neocities.org/
 - Наш Ютуб: https://youtube.com/@PureMC-launcher
+
+*Создано с помощью ИИ"
