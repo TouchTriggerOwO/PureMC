@@ -756,6 +756,97 @@ class ErrorDialog(QDialog):
         QApplication.clipboard().setText(self.text.toPlainText())
 
 
+def strip_arg(cmd, name, takes_value=False):
+    """Удаляет из списка аргумент name (и его значение, если takes_value)."""
+    result = []
+    i = 0
+    while i < len(cmd):
+        item = cmd[i]
+        if item == name:
+            i += 2 if takes_value else 1
+            continue
+        if takes_value and str(item).startswith(name + "="):
+            i += 1
+            continue
+        result.append(item)
+        i += 1
+    return result
+
+
+def add_window_size_args(cmd, cfg):
+    """Применяет настройки размера окна и полного экрана к команде запуска.
+
+    minecraft-launcher-lib добавляет --width/--height только для старых версий
+    (поле minecraftArguments), поэтому для новых версий (1.21+, 26.x и т.д.)
+    аргументы выставляются здесь.
+    """
+    cmd = strip_arg(cmd, "--width", takes_value=True)
+    cmd = strip_arg(cmd, "--height", takes_value=True)
+    if cfg.get("fullscreen"):
+        cmd = strip_arg(cmd, "--fullscreen")
+        cmd = cmd + ["--fullscreen"]
+        return cmd
+    cmd = strip_arg(cmd, "--fullscreen")
+    try:
+        width = str(int(cfg.get("width", 854)))
+    except (TypeError, ValueError):
+        width = "854"
+    try:
+        height = str(int(cfg.get("height", 480)))
+    except (TypeError, ValueError):
+        height = "480"
+    cmd = cmd + ["--width", width, "--height", height]
+    return cmd
+
+
+def update_options_txt(profile_dir, cfg):
+    """Обновляет options.txt в папке профиля, чтобы игра не сбросила размер окна."""
+    fullscreen = bool(cfg.get("fullscreen"))
+    if fullscreen:
+        override_w, override_h = 0, 0
+    else:
+        try:
+            override_w = int(cfg.get("width", 854))
+        except (TypeError, ValueError):
+            override_w = 854
+        try:
+            override_h = int(cfg.get("height", 480))
+        except (TypeError, ValueError):
+            override_h = 480
+    wanted = {
+        "fullscreen": "true" if fullscreen else "false",
+        "overrideWidth": str(override_w),
+        "overrideHeight": str(override_h),
+    }
+    path = os.path.join(profile_dir, "options.txt")
+    lines = []
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except Exception:
+            lines = []
+    new_lines = []
+    found = set()
+    for line in lines:
+        key = line.split(":", 1)[0].strip() if ":" in line else ""
+        if key in wanted:
+            if key not in found:
+                new_lines.append(f"{key}:{wanted[key]}")
+                found.add(key)
+            continue
+        new_lines.append(line)
+    for key, value in wanted.items():
+        if key not in found:
+            new_lines.append(f"{key}:{value}")
+    try:
+        os.makedirs(profile_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(new_lines) + "\n")
+    except Exception:
+        pass
+
+
 class LaunchWorker(QThread):
     status_signal = pyqtSignal(str)
     progress_signal = pyqtSignal(int)
@@ -884,6 +975,8 @@ class LaunchWorker(QThread):
 
             self.status_signal.emit("Запуск игры...")
             cmd = get_minecraft_command(version_id, root_game_dir, options)
+            cmd = add_window_size_args(cmd, self.cfg)
+            update_options_txt(profile_dir, self.cfg)
             subprocess.Popen(cmd, cwd=profile_dir)
             self.finished_signal.emit(version_id)
         except Exception as e:
